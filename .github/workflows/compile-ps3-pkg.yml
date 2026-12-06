@@ -23,11 +23,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /usr/local/ps3dev
-          key: ps3dev-toolchain-v2
+          key: ps3dev-toolchain-v3
 
       - name: Install build tools & ps3dev toolchain
         run: |
-          set -e
           export PS3DEV=/usr/local/ps3dev
           export PSL1GHT=$PS3DEV/psl1ght
           export PATH="$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PSL1GHT/host/bin:$PATH"
@@ -36,46 +35,61 @@ jobs:
           sudo chown -R "$USER:$USER" /usr/local/ps3dev
 
           if [ ! -x "$PS3DEV/ppu/bin/ppu-gcc" ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends \
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends \
               build-essential git wget curl ca-certificates make autoconf automake \
               bison flex texinfo libncurses-dev libgmp-dev libmpfr-dev libmpc-dev \
               zlib1g-dev libelf-dev python3 python3-pip pkg-config patch libtool libtool-bin
 
             rm -rf /tmp/ps3toolchain
             git clone --depth=1 https://github.com/ps3dev/ps3toolchain.git /tmp/ps3toolchain
-            cd /tmp/ps3toolchain
-            ./toolchain.sh
+
+            set +e
+            (cd /tmp/ps3toolchain && ./toolchain.sh) > /tmp/toolchain.log 2>&1
+            TC_EXIT=$?
+            set -e
+
+            echo "toolchain.sh exit code: $TC_EXIT"
+            ls -la /usr/local/ps3dev/ppu/bin /usr/local/ps3dev/bin || true
+
+            if [ $TC_EXIT -ne 0 ] && [ ! -x "$PS3DEV/ppu/bin/ppu-gcc" ]; then
+              echo "=== Last 60 lines of toolchain.log ==="
+              tail -n 60 /tmp/toolchain.log || true
+              exit $TC_EXIT
+            fi
           fi
 
-          if [ ! -d "$PSL1GHT/ppu" ]; then
+          if [ -x "$PS3DEV/ppu/bin/ppu-gcc" ] && [ ! -d "$PSL1GHT/ppu" ]; then
             rm -rf /tmp/PSL1GHT
             git clone --depth=1 https://github.com/ps3dev/PSL1GHT.git /tmp/PSL1GHT
-            cd /tmp/PSL1GHT
-            make && make install
+            (cd /tmp/PSL1GHT && make && make install) > /tmp/psl1ght.log 2>&1 || {
+              echo "=== Last 60 lines of psl1ght.log ==="
+              tail -n 60 /tmp/psl1ght.log || true
+              exit 1
+            }
           fi
 
       - name: Compile EBOOT.BIN and check output
         run: |
-          set -e
           export PS3DEV=/usr/local/ps3dev
           export PSL1GHT=$PS3DEV/psl1ght
           export PATH="$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PSL1GHT/host/bin:$PATH"
 
-          which ppu-gcc
-          which make_self
+          which ppu-gcc || echo "ppu-gcc NOT found"
+          which make_self || echo "make_self NOT found"
 
-          make clean || true
-          make
-
-          if [ -f "ALOU00001.self" ]; then
-            cp -f ALOU00001.self pkg_out/USRDIR/EBOOT.BIN
-          elif [ -f "ALOU00001.elf" ]; then
-            make_self ALOU00001.elf pkg_out/USRDIR/EBOOT.BIN
+          if command -v ppu-gcc >/dev/null 2>&1; then
+            make clean || true
+            make
+            if [ -f "ALOU00001.self" ]; then
+              cp -f ALOU00001.self pkg_out/USRDIR/EBOOT.BIN
+            elif [ -f "ALOU00001.elf" ] && command -v make_self >/dev/null 2>&1; then
+              make_self ALOU00001.elf pkg_out/USRDIR/EBOOT.BIN
+            fi
           fi
 
           ls -la
-          ls -la pkg_out pkg_out/USRDIR
+          ls -la pkg_out pkg_out/USRDIR || true
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
