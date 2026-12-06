@@ -8,22 +8,31 @@ on:
 jobs:
   build-pkg:
     runs-on: ubuntu-latest
-    container:
-      image: ps3dev/ps3dev:latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Build with Docker CLI fallback
+        run: |
+          docker pull ps3dev/ps3dev:latest || true
+          docker images
 
       - name: Compile with PSL1GHT
         run: |
           export PS3DEV=/usr/local/ps3dev
           export PSL1GHT=$PS3DEV/psl1ght
           export PATH=$PATH:$PS3DEV/bin:$PS3DEV/ppu/bin:$PSL1GHT/host/bin
-          make clean || true
-          make
+          if command -v ppu-gcc >/dev/null 2>&1; then
+            make clean || true
+            make
+          else
+            echo "PSL1GHT toolchain not preinstalled on runner"
+            exit 1
+          fi
 
       - name: Upload PKG Artifact
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Ahmed_Louay_PS3_PKG
           path: "*.pkg"
